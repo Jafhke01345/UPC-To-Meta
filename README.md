@@ -32,11 +32,11 @@ Stop the server with Ctrl+C. If you get "Address already in use", something else
 - Wrong match? Click **Show other matches** or edit any field by hand.
 - **Add to my list** saves the disc and clears the box for the next one.
 - Use **Copy name** to copy the folder name, then name your Jellyfin folder with it.
-- **Download CSV** exports the whole list.
+- **Download CSV** exports the whole list. **Import CSV** loads a previously downloaded file back in, so you can restore your list on another computer or after clearing your browser data. Discs with the same UPC are updated; new ones are added.
 
 If a UPC is not in the barcode database, type the title yourself, then click **Show other matches** to pull the metadata from TMDB.
 
 ## Notes
 
-- Your list, cached lookups and TMDB key live in your browser's local storage on this computer.
+- Your list, cached lookups and TMDB key live in your browser's local storage on this computer. Download the CSV now and then as a backup; it can be re-imported anywhere.
 - Metadata is provided by TMDB. This project is not endorsed or certified by TMDB.

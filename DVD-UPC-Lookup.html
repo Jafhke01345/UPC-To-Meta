@@ -80,7 +80,7 @@ a{color:#a99fff}
 <div class="card">
   <div class="row" style="justify-content:space-between">
     <strong id="count">My list (0)</strong>
-    <div class="row"><button class="sec sm" id="csv">Download CSV</button><button class="sec sm" id="copycsv">Copy as text</button><button class="sec sm" id="clear">Clear list</button></div>
+    <div class="row"><button class="sec sm" id="csv">Download CSV</button><button class="sec sm" id="imp">Import CSV</button><input type="file" id="impfile" accept=".csv,text/csv" hidden><button class="sec sm" id="copycsv">Copy as text</button><button class="sec sm" id="clear">Clear list</button></div>
   </div>
   <table><thead><tr><th>UPC</th><th>Jellyfin folder</th><th>Genres</th><th>Runtime</th><th></th></tr></thead><tbody id="rows"></tbody></table>
 </div>
@@ -231,6 +231,41 @@ $('csv').onclick=()=>{
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csvText()],{type:'text/csv'}));a.download='my-dvds.csv';a.click();
 };
 $('copycsv').onclick=()=>copy(csvText());
+function parseCSV(t){
+  t=t.replace(/^\uFEFF/,'');
+  const rows=[];let row=[],f='',q=false;
+  for(let i=0;i<t.length;i++){
+    const c=t[i];
+    if(q){if(c==='"'){if(t[i+1]==='"'){f+='"';i++}else q=false}else f+=c}
+    else if(c==='"')q=true;
+    else if(c===','){row.push(f);f=''}
+    else if(c==='\n'||c==='\r'){if(c==='\r'&&t[i+1]==='\n')i++;row.push(f);f='';if(row.some(x=>x!==''))rows.push(row);row=[]}
+    else f+=c;
+  }
+  row.push(f);if(row.some(x=>x!==''))rows.push(row);
+  return rows;
+}
+$('imp').onclick=()=>$('impfile').click();
+$('impfile').onchange=async e=>{
+  const file=e.target.files[0];if(!file)return;
+  try{
+    const rows=parseCSV(await file.text());
+    const head=rows.shift().map(h=>h.trim().toLowerCase());
+    if(!head.includes('upc')||!head.includes('title'))throw new Error('That does not look like a CSV exported from this tool (needs "upc" and "title" columns).');
+    const cols=['upc','title','year','tmdb','runtime','genres','rating','director','cast','plot','folder'];
+    let added=0,updated=0;
+    rows.forEach(r=>{
+      const rec={};cols.forEach(c=>{const i=head.indexOf(c);rec[c]=i>=0?(r[i]||'').trim():''});
+      if(!rec.upc&&!rec.title)return;
+      const idx=list.findIndex(x=>x.upc===rec.upc&&rec.upc);
+      if(idx>=0){list[idx]=rec;updated++}else{list.push(rec);added++}
+    });
+    store.set('dvdlist',list);render();
+    say('Imported '+added+' new and updated '+updated+' existing.','ok');
+  }catch(err){say(err.message,'bad')}
+  e.target.value='';
+};
+
 $('clear').onclick=()=>{if(confirm('Clear the whole list?')){list=[];store.set('dvdlist',list);render()}};
 $('savekey').onclick=()=>{store.set('tmdbkey',$('key').value.trim());say('Key saved.','ok')};
 $('key').value=store.get('tmdbkey','');
