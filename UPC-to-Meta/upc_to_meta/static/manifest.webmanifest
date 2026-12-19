@@ -1,0 +1,10 @@
+{
+  "name": "UPC to Meta",
+  "short_name": "UPC to Meta",
+  "description": "Scan DVD barcodes and fill in Jellyfin metadata.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#111318",
+  "theme_color": "#14161a",
+  "icons": [{"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}]
+}

@@ -100,10 +100,21 @@ const store={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v)
 let list=store.get('dvdlist',[]), cur=null;
 
 function say(t,c){const m=$('msg');m.textContent=t;m.className='msg '+(c||'mut')}
-function clean(t){
-  return t.replace(/[\[\(][^\]\)]*(dvd|blu-?ray|widescreen|full screen|fullscreen|special|edition|collector|anniversary|bilingual|region|disc|combo|digital|ultraviolet|4k|uhd)[^\]\)]*[\]\)]/gi,'')
-    .replace(/\b(widescreen|full screen|fullscreen|special edition|collector'?s edition|deluxe edition|blu-?ray|dvd|dvd\+?digital copy|\d+-disc|bilingual|subtitled)\b/gi,'')
-    .replace(/[-–:,\s]+$/,'').replace(/\s{2,}/g,' ').trim();
+const NOISE="dvd|blu-?ray|4k|uhd|widescreen|full[ -]?(?:screen|frame)|ntsc|region\\s*\\d|subtitled|bilingual|special|deluxe|collector'?s|limited|ultimate|platinum|signature|anniversary|edition|version|extended|unrated|uncut|theatrical|director'?s cut|remastered|restored|digital copy|ultraviolet|combo|\\d+-?disc(?: set)?|\\d+(?:st|nd|rd|th)";
+const noiseG=new RegExp('\\b(?:'+NOISE+')\\b','gi'), noiseT=new RegExp('\\b(?:'+NOISE+'|ws|fs)\\b','i');
+function cleanTitle(t){
+  let year='';
+  t=t.replace(/[\(\[]\s*((?:19|20)\d{2})\s*[\)\]]/g,(m,y)=>{year=y;return ' '});
+  t=t.replace(/[\(\[][^\)\]]*[\)\]]/g,m=>noiseT.test(m)?' ':m);
+  t=t.replace(noiseG,' ').replace(/[\(\[]\s*[\)\]]/g,' ');
+  t=t.replace(/[\s\-–:,&\/+]+$/,'').replace(/^[\s\-–:,&\/+]+/,'').replace(/\s{2,}/g,' ').trim();
+  return {title:t,year};
+}
+function checkDigitOk(c){
+  if(![8,12,13].includes(c.length))return true;
+  const d=c.split('').map(Number),chk=d.pop();let sum=0;
+  for(let i=d.length-1,w=3;i>=0;i--,w=4-w)sum+=d[i]*w;
+  return (10-sum%10)%10===chk;
 }
 function safe(s){return s.replace(/[<>:"\/\\|?*]/g,'').replace(/\s+/g,' ').trim()}
 function folderName(){
@@ -118,24 +129,32 @@ function tmdbFetch(path,params){
   for(const k in params)u.searchParams.set(k,params[k]);
   return fetch(u,opt).then(r=>{if(!r.ok)throw new Error('TMDB error '+r.status+(r.status===401?' (check your key)':''));return r.json()});
 }
+const HELPER_MSG='Cannot reach the helper. Run server.py (see instructions) and open the page at http://localhost:8000/DVD-UPC-Lookup.html';
 async function upcLookup(upc){
   const cache=store.get('upccache',{});
   if(cache[upc])return cache[upc];
-  let r;
-  try{r=await fetch('/upc?upc='+encodeURIComponent(upc));if(r.status===404&&!r.headers.get('content-type'))throw 0}
-  catch(e){throw new Error('Cannot reach the helper. Run server.py (see instructions) and open the page at http://localhost:8000/DVD-UPC-Lookup.html')}
-  if(r.status===429)throw new Error('Daily free lookup limit reached for the barcode database (about 100/day). Try again tomorrow or type the title yourself.');
-  if(!r.ok)throw new Error('Barcode database error '+r.status);
-  const j=await r.json();
-  const it=(j.items||[])[0];
-  if(!it)throw new Error('No product found for that UPC. Type the title below and it will still work.');
-  const out={title:it.title||'',brand:it.brand||'',desc:it.description||'',img:(it.images||[])[0]||''};
-  cache[upc]=out;store.set('upccache',cache);
-  return out;
+  const tries=[upc];
+  if(upc.length===12)tries.push('0'+upc);
+  if(upc.length===13&&upc[0]==='0')tries.push(upc.slice(1));
+  let lastErr='';
+  for(const code of tries){
+    let r,j={};
+    try{r=await fetch('/upc?upc='+encodeURIComponent(code))}catch(e){throw new Error(HELPER_MSG)}
+    try{j=await r.json()}catch(e){if(r.status===404)throw new Error(HELPER_MSG)}
+    if(r.status===429)throw new Error('The free barcode database is rate limiting you (roughly 6 lookups a minute and 100 a day). Wait a minute and try again, or type the title yourself.');
+    const it=(j.items||[])[0];
+    if(it){
+      const out={title:it.title||'',brand:it.brand||'',desc:it.description||'',img:(it.images||[])[0]||''};
+      cache[upc]=out;store.set('upccache',cache);
+      return out;
+    }
+    lastErr=j.message||j.error||(r.ok?'':'error '+r.status);
+  }
+  throw new Error('The barcode database has no entry for that UPC'+(lastErr?' ('+lastErr+')':'')+'. Type the title yourself, then click "Not right? Show other matches" to pull the details from TMDB.');
 }
 function fillBasic(info){
-  $('title').value=clean(info.title);
-  ['year','tmdb','runtime','genres','rating','director','cast','plot'].forEach(i=>$(i).value='');
+  const ct=cleanTitle(info.title);$('title').value=ct.title;
+  ['year','tmdb','runtime','genres','rating','director','cast','plot'].forEach(i=>$(i).value='');$('year').value=ct.year;
   $('poster').src=info.img||'';
   $('raw').textContent=[info.title,info.brand&&('Brand: '+info.brand),info.desc].filter(Boolean).join(' | ');
 }
@@ -159,9 +178,29 @@ async function fillFromTmdb(item,kind){
   if(d.poster_path)$('poster').src='https://image.tmdb.org/t/p/w342'+d.poster_path;
 }
 let lastResults=[],lastKind='movie';
-async function search(title,kind){
-  const j=await tmdbFetch('/search/'+kind,{query:title,include_adult:'false'});
+async function search(title,kind,year){
+  const p={query:title,include_adult:'false'};
+  if(year)p[kind==='movie'?'year':'first_air_date_year']=year;
+  const j=await tmdbFetch('/search/'+kind,p);
   return j.results||[];
+}
+// Tries the cleaned title, then progressively shorter versions, so extra retail wording never blocks a match.
+async function smartSearch(raw,kind){
+  const {title,year}=cleanTitle(raw);
+  const cands=[];const add=x=>{x=x.trim();if(x&&!cands.includes(x))cands.push(x)};
+  add(title);add(title.split(/\s*[:\-–]\s+/)[0]);
+  const w=title.split(' ');
+  for(let n=w.length-1;n>=1&&cands.length<7;n--)add(w.slice(0,n).join(' '));
+  for(const q of cands){
+    let res=[];
+    if(year)res=await search(q,kind,year);
+    if(!res.length)res=await search(q,kind);
+    if(res.length){
+      if(year){const m=res.filter(r=>(r.release_date||r.first_air_date||'').slice(0,4)===year);res=m.concat(res.filter(r=>!m.includes(r)))}
+      return {res,q};
+    }
+  }
+  return {res:[],q:title};
 }
 $('f').addEventListener('submit',async e=>{
   e.preventDefault();
@@ -170,27 +209,25 @@ $('f').addEventListener('submit',async e=>{
   const kind=$('kind').value;lastKind=kind;
   $('go').disabled=true;$('altlist').innerHTML='';
   say('Looking up '+upc+'…');
+  $('result').hidden=false;
+  let info={title:'',brand:'',desc:'',img:''},err='';
+  try{info=await upcLookup(upc)}catch(x){err=x.message}
+  fillBasic(info);
   try{
-    let info;
-    try{info=await upcLookup(upc)}catch(err){info={title:'',brand:'',desc:'',img:''};say(err.message,'bad');}
-    $('result').hidden=false;
-    fillBasic(info);
-    cur={upc};
     if(info.title&&store.get('tmdbkey','')){
-      const q=clean(info.title);
-      lastResults=await search(q,kind);
-      if(!lastResults.length&&q.includes(':'))lastResults=await search(q.split(':')[0],kind);
-      if(lastResults.length){await fillFromTmdb(lastResults[0],kind);say('Found it. Check that it looks right, then add it to your list.','ok')}
-      else say('Barcode found but no TMDB match. Edit the title and click "Show other matches".','bad');
+      const {res,q}=await smartSearch(info.title,kind);lastResults=res;
+      if(res.length){await fillFromTmdb(res[0],kind);say('Found it (searched "'+q+'"). Check that it looks right, then add it to your list.','ok')}
+      else say('Barcode found ("'+info.title+'") but no TMDB match. Edit the title and click "Show other matches".','bad');
     }else if(info.title){say('Title found. Add a TMDB key in Settings to also fill in year, plot and cast.','mut')}
-    folderName();
-  }catch(err){say(err.message,'bad');$('result').hidden=false}
+    else{say((err||'No title found.')+(checkDigitOk(upc)?'':' Also, the last digit of that UPC does not pass the barcode check, so it may be mistyped.'),'bad')}
+  }catch(x){say(x.message,'bad')}
+  folderName();
   $('go').disabled=false;
 });
 $('alts').onclick=async()=>{
   if(!store.get('tmdbkey','')){say('Add a TMDB key in Settings first.','bad');return}
   try{
-    lastResults=await search($('title').value,lastKind);
+    lastResults=(await smartSearch($('title').value,lastKind)).res;
     const box=$('altlist');box.innerHTML='';
     lastResults.slice(0,8).forEach(r=>{
       const b=document.createElement('button');b.className='sec sm';b.style.margin='0 6px 6px 0';
